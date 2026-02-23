@@ -1,0 +1,188 @@
+stages:
+  - build
+  - deploy
+
+variables:
+    MYSQL_ROOT_PASSWORD: password
+    MYSQL_DATABASE: laravel
+    POSTGRES_DB: laravel
+    POSTGRES_USER: homestead
+    POSTGRES_PASSWORD: secret
+
+composer:
+  stage: build
+  image: php:8.2
+  before_script:
+    - apt-get update && apt-get install -y libpq-dev libpng-dev libjpeg-dev libfreetype6-dev zlib1g-dev libzip-dev  postgresql-client
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+    - docker-php-ext-configure gd --with-jpeg --with-freetype
+    - docker-php-ext-install pgsql gd pdo_mysql pdo_pgsql zip exif
+  script:
+    - composer install --no-interaction
+  artifacts:
+    paths:
+      - vendor/
+      - composer.lock
+  only:
+      - master
+      - dev
+# migration:
+#   stage: build
+#   image: php:8.2
+#   services:
+#     - mysql
+#     - postgres
+#   variables:
+#     MYSQL_ROOT_PASSWORD: password
+#     MYSQL_DATABASE: laravel
+#     POSTGRES_PASSWORD: secret
+#     POSTGRES_DB: laravel
+#     POSTGRES_HOST_AUTH_METHOD: trust
+#     POSTGRES_USER: "postgres"
+#   before_script:
+#     - apt-get update && apt-get install -y libpq-dev libpng-dev libjpeg-dev libfreetype6-dev zlib1g-dev libzip-dev  postgresql-client
+#     - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+#     - docker-php-ext-configure gd --with-jpeg --with-freetype
+#     - docker-php-ext-install pgsql gd pdo_mysql pdo_pgsql zip
+#   script:
+#     - composer install --no-interaction --no-suggest --no-progress 
+#     - cp .env.example .env
+#     - sed -i 's/DB_CONNECTION=mysql/DB_CONNECTION=pgsql/g' .env
+#     - sed -i 's/DB_HOST=127.0.0.1/DB_HOST=postgres/g' .env
+#     - sed -i 's/DB_PORT=3306/DB_PORT=5432/g' .env
+#     - sed -i 's/DB_DATABASE=laravel/DB_DATABASE=laravel/g' .env
+#     - sed -i 's/DB_USERNAME=root/DB_USERNAME=postgres/g' .env
+#     - sed -i 's/DB_PASSWORD=password/DB_PASSWORD=secret/g' .env
+#     - sed -i 's/PHARMACY_DB_HOST=127.0.0.1/PHARMACY_DB_HOST=mysql/g' .env
+#     - sed -i 's/PHARMACY_DB_DATABASE=laravel/PHARMACY_DB_DATABASE=laravel/g' .env
+#     - sed -i 's/PHARMACY_DB_USERNAME=root/PHARMACY_DB_USERNAME=runner/g' .env
+#     - sed -i 's/PHARMACY_DB_PASSWORD=/PHARMACY_DB_PASSWORD=password/g' .env
+
+#     - php artisan key:generate
+#     - php artisan migrate --force
+#   artifacts:
+#     paths:
+#       - vendor/
+#       - database/
+#       - .env
+#       - composer.lock
+
+optimize:
+  stage: build
+  image: php:8.2
+  before_script:
+    - apt-get update && apt-get install -y libpq-dev libpng-dev libjpeg-dev libfreetype6-dev zlib1g-dev libzip-dev
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+    - docker-php-ext-configure gd --with-jpeg --with-freetype
+    - docker-php-ext-install pgsql gd pdo_mysql pdo_pgsql zip exif
+    - composer install --no-interaction --no-suggest --no-progress
+    - cp .env.example .env
+    - php artisan key:generate
+  script:
+    - php artisan clear-compiled -n
+    - php artisan config:clear -n
+    - php artisan optimize -n
+  artifacts:
+    paths:
+      - vendor/
+      - .env
+  only:
+    - master
+    - dev
+
+# yarn:
+#   stage: build
+#   image: php:8.2
+#   before_script:
+#     - apt-get update && apt-get install -y libpq-dev libpng-dev libjpeg-dev libfreetype6-dev zlib1g-dev libzip-dev nodejs npm
+#     - npm i -g yarn
+#     - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+#     - docker-php-ext-configure gd --with-jpeg --with-freetype 
+#     - docker-php-ext-install pgsql gd pdo_mysql pdo_pgsql zip exif
+#     - composer install --no-interaction --no-suggest --no-progress
+#     - cp .env.example .env
+#     - php artisan key:generate
+#   script:
+#     - yarn install --network-timeout 1000000
+#     - yarn build
+#   artifacts:
+#     paths:
+#       - public/build/
+#       - public/build/.vite/manifest.json
+#       - .env
+#   only:
+#     - master
+#     - dev
+
+DeployProd:
+  stage: deploy
+  image: docker:latest
+  variables:
+    VAR_DIREKTORI: "/var/www/cps-clinic/"
+    VAR_IP: "154.26.136.207"
+    VAR_USER: "yomendeployer"
+  environment:
+    name: production
+    url: "https://aishaklinik.store/"
+  before_script:
+    - "which ssh-agent || ( apt-get install openssh-client )"
+    - eval $(ssh-agent -s)
+    - echo "$SSH_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - ssh-keyscan $VAR_IP >> ~/.ssh/known_hosts
+    - chmod 644 ~/.ssh/known_hosts
+    - '[[ -f /.dockerenv ]] && echo -e "Host *\n\tStrictHostKeyChecking no\n\n" > ~/.ssh/config'
+  script:
+    - echo "Deploying application..."
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && pwd && git pull origin master"
+    - echo "Install Package..."
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI &&  composer update --no-interaction"
+    - echo 'Optimizing application...'
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && php artisan clear-compiled -n"
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && php artisan config:clear -n"
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && php artisan optimize -n"
+    - echo "Run Migration..."
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && php artisan migrate --force"
+    - echo "Building Application..."
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && export PATH=/home/yomendeployer/.nvm/versions/node/v21.5.0/bin && yarn install --network-timeout 1000000 && yarn build"
+    - echo "Successfuly Deply Application"
+  only:
+    - master
+
+DeployStaging:
+  stage: deploy
+  image: docker:latest
+  variables:
+    VAR_DIREKTORI: "/var/www/cps-clinic-staging/"
+    VAR_IP: "154.26.136.207"
+    VAR_USER: "yomendeployer"
+  environment:
+    name: staging
+    url: "https://staging.aishaklinik.store/"
+  before_script:
+    - "which ssh-agent || ( apt-get install openssh-client )"
+    - eval $(ssh-agent -s)
+    - echo "$SSH_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - ssh-keyscan $VAR_IP >> ~/.ssh/known_hosts
+    - chmod 644 ~/.ssh/known_hosts
+    - '[[ -f /.dockerenv ]] && echo -e "Host *\n\tStrictHostKeyChecking no\n\n" > ~/.ssh/config'
+  script:
+    - echo "Deploying application..."
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && pwd && git pull origin dev"
+    - echo "Install Package..."
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI &&  composer update --no-interaction"
+    - echo 'Optimizing application...'
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && php artisan clear-compiled -n"
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && php artisan config:clear -n"
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && php artisan optimize -n"
+    - echo "Run Migration..."
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && php artisan migrate --force"
+    - echo "Building Application..."
+    - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && export PATH=/home/yomendeployer/.nvm/versions/node/v21.5.0/bin && yarn install --network-timeout 1000000 && yarn build"
+    # - ssh $VAR_USER@$VAR_IP "cd $VAR_DIREKTORI && cp ./public/build/.vite/manifest.json ./public/build"
+    - echo "Successfuly Deply Application"
+  only:
+    - dev
